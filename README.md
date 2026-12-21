@@ -221,6 +221,49 @@ Copy-Item .\temp\*.json ".\archive\$stamp" -Force
 
 ---
 
+## Compromise-indicator scan
+
+`src\Invoke-ThreatHunt.ps1` is a standalone, read-only scan for signs of current
+or past attack. From the repository root, sign in with Azure CLI to the target
+tenant and run it using that subscription's ID:
+
+```powershell
+az login --tenant <tenant-id>
+.\src\Invoke-ThreatHunt.ps1 -SubscriptionId <id> -LookbackDays 30
+```
+
+It reviews Defender alerts (all statuses), risky Activity Log operations (role changes, run-commands, deleted diagnostic settings, key listing), daily cost spikes, internet exposure (storage, NSG, SQL firewall), Entra risk signals (`-SkipIdentity` to omit) and Log Analytics hunting queries (`-SkipLogAnalytics` to omit). Output is `reports\ThreatHunt_<timestamp>.md`, `_Indicators.csv` and raw JSON.
+
+Results are indicators, not proof. Treat `Failed`, `Partial`, `Unavailable`, and `Skipped` as coverage gaps. A successful workspace query with zero matches does not prove that the workspace received all relevant logs. Entra queries are tenant-wide; Log Analytics queries cover the data ingested by workspaces found in the selected subscription. The scan requires read permissions for each source, including Graph permissions for Entra and workspace query access for logs. Output may contain IPs and user names, so keep it access-controlled and out of source control.
+
+The Activity Log search uses seven-day windows filtered to the resource providers
+corresponding to the operation rules. This reduces unrelated results but can miss
+an operation classified under another provider; it is not a full Activity Log
+review. Each completed provider/window is saved to a sensitive local checkpoint.
+If interrupted or partially complete, rerun with the same subscription and
+lookback to reuse its original time window and completed work:
+
+```powershell
+.\src\Invoke-ThreatHunt.ps1 -SubscriptionId <id> -LookbackDays 30 `
+    -ResumeActivityFrom 'C:\secure\ThreatHunt_<timestamp>_ActivityCheckpoint.json'
+```
+
+Only Activity Log windows resume; the other checks run again. Failed windows are
+retried, not reported as complete. If an individual window exceeds the 500-page
+cap, start a new run with a smaller `-ActivityWindowDays` (1–7); changing the
+window size requires a new checkpoint. The checkpoint may contain account names and
+IP addresses and must be protected like the report. Log Analytics queries run
+three at a time by default (`-LogQueryConcurrency` accepts 1–8); throttled
+requests are retried with bounded backoff. The report lists per-stage timings,
+request counts and retries. Query concurrency may need to be lowered if a tenant
+is throttled. The scan checks the AzureDiagnostics schema before the WAF and
+SQL audit queries: queries missing required columns are marked unavailable,
+not clean. If schema discovery fails, the original query is still attempted.
+Missing tables or permissions remain explicit coverage gaps. Each hunting query
+returns at most 50 rows per workspace; tied results can differ between runs.
+
+---
+
 ## Repository layout
 
 ```
