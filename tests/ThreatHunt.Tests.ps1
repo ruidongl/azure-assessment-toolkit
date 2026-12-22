@@ -1,6 +1,36 @@
 $hunt = Join-Path (Split-Path $PSScriptRoot -Parent) 'src\Invoke-ThreatHunt.ps1'
 
 Describe 'Threat hunt collection coverage' {
+    It 'includes only open Defender alerts within the lookback in all outputs' {
+        function az {
+            $global:LASTEXITCODE = 0
+            '{"accessToken":"mock","expires_on":4102444800}'
+        }
+        function Invoke-RestMethod {
+            param($Uri, $Method, $Headers, $TimeoutSec, $MaximumRedirection, $ContentType, $Body)
+            if ($Uri.AbsolutePath -like '*/Microsoft.Security/alerts') {
+                $recent = [datetime]::UtcNow.AddHours(-1).ToString('o')
+                $alerts = @(foreach ($status in 'Active','New','InProgress','Dismissed','Resolved','Suppressed') {
+                    @{ properties = @{ severity = 'Medium'; alertDisplayName = "$status synthetic alert"; status = $status; timeGeneratedUtc = $recent } }
+                })
+                $alerts += @{ properties = @{ alertDisplayName = 'Out-of-window synthetic alert'; status = 'Active'; timeGeneratedUtc = [datetime]::UtcNow.AddDays(-2).ToString('o') } }
+                $alerts += @{ properties = @{ alertDisplayName = 'Unclassified synthetic alert'; timeGeneratedUtc = $recent } }
+                return @{ value = $alerts }
+            }
+            return @{ value = @() }
+        }
+        $outDir = Join-Path $TestDrive 'open-alerts'
+        & $hunt -SubscriptionId '00000000-0000-0000-0000-000000000001' -OutDir $outDir -LookbackDays 1 -SkipIdentity -SkipLogAnalytics
+        $report = Get-Content -Path (Join-Path $outDir 'ThreatHunt_*.md') -Raw
+        $report | Should Match '\| Defender alerts \| Collected \| 3 \|'
+        $report | Should Match 'Active synthetic alert \[Active\]'
+        $report | Should Not Match '(Dismissed|Resolved|Suppressed|Out-of-window|Unclassified) synthetic alert'
+        $csv = Import-Csv -Path (Join-Path $outDir 'ThreatHunt_*_Indicators.csv')
+        $json = Get-Content -Path (Join-Path $outDir 'ThreatHunt_*_DefenderAlerts.json') -Raw | ConvertFrom-Json
+        (($csv.Title | Sort-Object) -join '; ') | Should Be 'Active synthetic alert [Active]; InProgress synthetic alert [InProgress]; New synthetic alert [New]'
+        (($json.properties.status | Sort-Object) -join ',') | Should Be 'Active,InProgress,New'
+    }
+
     It 'reports repeated Activity Log pagination as failed while keeping other evidence' {
         function az {
             $global:LASTEXITCODE = 0

@@ -232,7 +232,7 @@ az login --tenant <tenant-id>
 .\src\Invoke-ThreatHunt.ps1 -SubscriptionId <id> -LookbackDays 30
 ```
 
-It reviews Defender alerts (all statuses), risky Activity Log operations (role changes, run-commands, deleted diagnostic settings, key listing), daily cost spikes, internet exposure (storage, NSG, SQL firewall), Entra risk signals (`-SkipIdentity` to omit) and Log Analytics hunting queries (`-SkipLogAnalytics` to omit). Output is `reports\ThreatHunt_<timestamp>.md`, `_Indicators.csv` and raw JSON.
+It reviews open Defender alerts in the lookback window (`Active`, `New`, or `InProgress`), risky Activity Log operations (role changes, run-commands, deleted diagnostic settings, key listing), daily cost spikes, internet exposure (storage, NSG, SQL firewall), Entra risk signals (`-SkipIdentity` to omit) and Log Analytics hunting queries (`-SkipLogAnalytics` to omit). Output is `reports\ThreatHunt_<timestamp>.md`, `_Indicators.csv` and JSON exports. Dismissed, resolved, and other non-open Defender alerts are excluded from all threat-hunt exports.
 
 Results are indicators, not proof. Treat `Failed`, `Partial`, `Unavailable`, and `Skipped` as coverage gaps. A successful workspace query with zero matches does not prove that the workspace received all relevant logs. Entra queries are tenant-wide; Log Analytics queries cover the data ingested by workspaces found in the selected subscription. The scan requires read permissions for each source, including Graph permissions for Entra and workspace query access for logs. Output may contain IPs and user names, so keep it access-controlled and out of source control.
 

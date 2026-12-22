@@ -2,7 +2,7 @@
 .SYNOPSIS
     Read-only compromise-indicator scan for an Azure subscription.
 .DESCRIPTION
-    Collects Defender alerts, Activity Log changes, exposure, cost anomalies, Entra identity risk
+    Collects open Defender alerts, Activity Log changes, exposure, cost anomalies, Entra identity risk
     and Log Analytics hunting results. Results are indicators, not proof of compromise. Every check
     reports Collected/Failed so that a missing log source is never read as "clean".
 #>
@@ -144,18 +144,24 @@ function Invoke-Check($Name, [scriptblock]$Body) {
 $timings = [System.Collections.Generic.List[object]]::new()
 function Get-ResourceName($Id) { if ($Id) { ($Id -split '/')[-1] } }
 
-# 1. Defender alerts, every status
+# 1. Open Defender alerts
 Invoke-Check 'Defender alerts' {
     $alerts = @(Get-AzPaged "$arm/subscriptions/$SubscriptionId/providers/Microsoft.Security/alerts?api-version=2022-01-01")
-    $recent = @($alerts | Where-Object { $p = $_.properties; $t = if ($p.timeGeneratedUtc) { $p.timeGeneratedUtc } else { $p.startTimeUtc }; $t -and ([datetime]$t).ToUniversalTime() -ge $since })
-    foreach ($a in $recent) {
+    $recentOpen = @($alerts | Where-Object {
+        $p = $_.properties
+        if ($p.status -in 'Active','New','InProgress') {
+            $t = if ($p.timeGeneratedUtc) { $p.timeGeneratedUtc } else { $p.startTimeUtc }
+            $t -and ([datetime]$t).ToUniversalTime() -ge $since
+        }
+    })
+    foreach ($a in $recentOpen) {
         $p = $a.properties
         $sev = switch ($p.severity) { 'High' { 'High' } 'Medium' { 'Medium' } default { 'Low' } }
         $ids = @($p.resourceIdentifiers | ForEach-Object { $_.azureResourceId } | Where-Object { $_ }) -join '; '
         Add-Finding $sev 'Defender alert' "$($p.alertDisplayName) [$($p.status)]" $ids $p.timeGeneratedUtc $p.description ($p.intent)
     }
-    ConvertTo-Json -InputObject $alerts -Depth 100 | Set-Content -LiteralPath "${stem}_DefenderAlerts.json" -Encoding utf8
-    Add-Check 'Defender alerts' 'Collected' $recent.Count "All statuses in last $LookbackDays days; $($alerts.Count) total returned"
+    ConvertTo-Json -InputObject $recentOpen -Depth 100 | Set-Content -LiteralPath "${stem}_DefenderAlerts.json" -Encoding utf8
+    Add-Check 'Defender alerts' 'Collected' $recentOpen.Count "Only Active, New or InProgress alerts in the $LookbackDays-day lookback."
 }
 
 # 2. Activity Log changes commonly used by attackers
